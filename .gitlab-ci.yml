@@ -1,0 +1,51 @@
+stages:
+  - build
+  - security-scan
+  - deploy
+
+variables:
+  IMAGE_NAME: "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA"
+
+build-image:
+  stage: build
+  image: docker:latest
+  services:
+    - docker:dind
+  script:
+    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" $CI_REGISTRY
+    - docker build -t $IMAGE_NAME .
+    - docker push $IMAGE_NAME
+  only:
+    - main
+    - merge_requests
+
+security-scan:
+  stage: security-scan
+  image: rust:latest
+  needs: [build-image]
+  services:
+    - docker:dind
+  before_script:
+    - apt-get update && apt-get install -y docker.io
+    - cargo install --path .
+  script:
+    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" $CI_REGISTRY
+    - iss scan $IMAGE_NAME --format table --output scan-report.json --fail-on high
+  artifacts:
+    paths:
+      - scan-report.json
+    reports:
+      sast: scan-report.json
+    when: always
+  only:
+    - main
+    - merge_requests
+
+deploy:
+  stage: deploy
+  script:
+    - echo "Deploying application..."
+  only:
+    - main
+  needs: [security-scan]
+  when: manual

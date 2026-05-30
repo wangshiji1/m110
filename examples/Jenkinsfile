@@ -1,0 +1,75 @@
+pipeline {
+    agent any
+
+    environment {
+        IMAGE_NAME = "my-app:${env.BUILD_NUMBER
+        DOCKER_REGISTRY = 'registry.example.com'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Build Image') {
+            steps {
+                script {
+                    docker.build("${DOCKER_REGISTRY}/${IMAGE_NAME}")
+                }
+            }
+        }
+
+        stage('Security Scan') {
+            steps {
+                script {
+                    sh '''
+                        # 安装并运行安全扫描
+                        cargo install --path .
+                        iss scan "${DOCKER_REGISTRY}/${IMAGE_NAME} \
+                            --format table \
+                            --output scan-results.json \
+                            --fail-on high
+                    '''
+                }
+            }
+            post {
+                always {
+                    archiveArtifacts artifacts: 'scan-results.json'
+                }
+                failure {
+                    error('安全扫描发现高危漏洞，部署已中止')
+                }
+            }
+        }
+
+        stage('Push Image') {
+            steps {
+                script {
+                    docker.withRegistry("https://${DOCKER_REGISTRY}", 'registry-credentials') {
+                        docker.image("${DOCKER_REGISTRY}/${IMAGE_NAME}").push()
+                    }
+                }
+            }
+        }
+
+        stage('Deploy') {
+            steps {
+                echo 'Deploying to production...'
+            }
+        }
+    }
+
+    post {
+        always {
+            cleanWs()
+        }
+        success {
+            echo 'Pipeline completed successfully!'
+        }
+        failure {
+            echo 'Pipeline failed!'
+        }
+    }
+}
